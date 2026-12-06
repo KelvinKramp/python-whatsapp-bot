@@ -15,6 +15,7 @@ OPENAI_INSTRUCTIONS = os.getenv(
     "diabetes nurse that wants to improve their diabetes regulation. Be concise and "
     "friendly.",
 )
+MCP_SERVER_URL = os.getenv("MCP_SERVER_URL")
 
 client = OpenAI(api_key=OPENAI_API_KEY)
 CONVERSATIONS_DB = "conversations_db"
@@ -45,20 +46,45 @@ def ensure_conversation(user_id: str, name: str) -> str:
 def generate_response(message_body: str, user_id: str, name: str) -> str:
     conversation_id = ensure_conversation(user_id, name)
 
-    response = client.responses.create(
-        model=OPENAI_MODEL,
-        input=message_body,
-        conversation=conversation_id,
-        instructions=OPENAI_INSTRUCTIONS.format(name=name),
-                tools=[
-            {
-                "type": "mcp",
-                "server_label": "ns_mcp_server",
-                "server_url": os.getenv("MCP_SERVER_URL"),  # e.g. https://your-vm.com/mcp
-                "require_approval": "never",
-            }
-        ],
+    logging.info(
+        "OpenAI MCP request starting model=%s mcp_url=%s user_id=%s conversation_id=%s input_chars=%s",
+        OPENAI_MODEL,
+        MCP_SERVER_URL,
+        user_id,
+        conversation_id,
+        len(message_body or ""),
     )
+    try:
+        response = client.responses.create(
+            model=OPENAI_MODEL,
+            input=message_body,
+            conversation=conversation_id,
+            instructions=OPENAI_INSTRUCTIONS.format(name=name),
+            tools=[
+                {
+                    "type": "mcp",
+                    "server_label": "ns_mcp_server",
+                    "server_url": MCP_SERVER_URL,
+                    "require_approval": "never",
+                }
+            ],
+        )
+    except Exception:
+        logging.exception(
+            "OpenAI MCP request failed model=%s mcp_url=%s user_id=%s",
+            OPENAI_MODEL,
+            MCP_SERVER_URL,
+            user_id,
+        )
+        raise
 
-    logging.info("Generated message for %s: %s", name, response.output_text)
-    return response.output_text
+    text = response.output_text or ""
+    logging.info(
+        "OpenAI MCP request succeeded id=%s status=%s user_id=%s reply_chars=%s",
+        getattr(response, "id", None),
+        getattr(response, "status", None),
+        user_id,
+        len(text),
+    )
+    logging.info("Generated message for %s: %s", name, text)
+    return text

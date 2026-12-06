@@ -1,12 +1,17 @@
 import logging
 import json
+from sys import exception
 
 from flask import Blueprint, request, jsonify, current_app
 
 from .decorators.security import signature_required
 from .utils.whatsapp_utils import (
-    process_whatsapp_message,
+    generate_llm_response,
+    get_message_info,
+    is_status_update,
+    process_response_for_whatsapp,
     is_valid_whatsapp_message,
+    send_message_back,
 )
 from .utils.twilio_utils import process_twilio_message
 
@@ -30,29 +35,33 @@ def handle_message():
     body = request.get_json()
     # logging.info(f"request body: {body}")
 
-    # Check if it's a WhatsApp status update
-    if (
-        body.get("entry", [{}])[0]
-        .get("changes", [{}])[0]
-        .get("value", {})
-        .get("statuses")
-    ):
-        logging.info("Received a WhatsApp status update.")
+    # Check if status update
+    status_update = is_status_update(body)
+    if (status_update):
+        logging.info("Received a WhatsApp status update: ", status_update)
         return jsonify({"status": "ok"}), 200
 
-    try:
-        if is_valid_whatsapp_message(body):
-            process_whatsapp_message(body)
-            return jsonify({"status": "ok"}), 200
-        else:
-            # if the request is not a WhatsApp API event, return an error
-            return (
+    # Check if request is WhatsApp API event
+    is_valid_message = is_valid_whatsapp_message(body)
+    if not is_valid_message:
+        logging.info("Received invalid whatsapp message: ", status_update)
+        return (
                 jsonify({"status": "error", "message": "Not a WhatsApp API event"}),
                 404,
             )
-    except json.JSONDecodeError:
-        logging.error("Failed to decode JSON")
-        return jsonify({"status": "error", "message": "Invalid JSON provided"}), 400
+    
+    try:
+        wa_id, user_name, phone_number, message_text = get_message_info(body)
+        llm_response = generate_llm_response(user_name, phone_number, message_text)
+        whatsapp_text = process_response_for_whatsapp(llm_response)
+        send_message_back(whatsapp_text)
+        return jsonify({"status": "ok"}), 200  # Meta only needs a quick acknowledgement of the webhook. 
+    except Exception as e:
+        logging.error("Error occured: ", e)
+        return (
+                jsonify({"status": "internal server error", "message": e}),
+                300,
+            )
 
 
 # Required webhook verifictaion for WhatsApp
