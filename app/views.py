@@ -33,7 +33,7 @@ def handle_message():
         response: A tuple containing a JSON response and an HTTP status code.
     """
     body = request.get_json()
-    # logging.info(f"request body: {body}")
+    logging.info(f"request body: {body}")
 
     # Check if status update
     status_update = is_status_update(body)
@@ -89,6 +89,7 @@ def verify():
 
 @webhook_blueprint.route("/", methods=["GET"])
 def index():
+    logging.info("Received a health check request")
     return jsonify({
         "service": "WhatsApp2 Webhook API",
         "status": "running",
@@ -104,21 +105,33 @@ def index():
 
 @webhook_blueprint.route("/webhook", methods=["GET"])
 def webhook_get():
+    logging.info("Received a WhatsApp verification request")
     return verify()
 
 @webhook_blueprint.route("/webhook", methods=["POST"])
 @signature_required
 def webhook_post():
+    logging.info("Received a WhatsApp message")
     return handle_message()
 
 
 @webhook_blueprint.route("/webhook/twilio", methods=["POST"])
 def twilio_webhook():
-    incoming_body = request.values.get("Body", "")
-    sender = request.values.get("From", "")
-    if not incoming_body:
-        logging.warning("Twilio webhook received without Body")
-        return jsonify({"status": "error", "message": "Missing Body"}), 400
+    form = request.form.to_dict()
+    logging.info("Received a Twilio message: %s", form)
+    incoming_body = form.get("Body", "")
+    sender = form.get("From", "")
     return process_twilio_message(incoming_body, sender)
 
 
+@webhook_blueprint.route("/webhook/twilio/status", methods=["POST"])
+def twilio_status():
+    form = request.form.to_dict()
+    logging.info(
+        "Received a Twilio status update: %s sid=%s from=%s to=%s",
+        form.get("MessageStatus"),
+        form.get("MessageSid"),
+        form.get("From"),
+        form.get("To"),
+    )
+    return jsonify({"status": "ok"}), 200
